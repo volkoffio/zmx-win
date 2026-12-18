@@ -433,7 +433,7 @@ pub const win = struct {
         si.hStdOutput = api.INVALID_HANDLE_VALUE;
         si.hStdError = api.INVALID_HANDLE_VALUE;
         var pi: api.PROCESS_INFORMATION = undefined;
-        const base = api.DETACHED_PROCESS | api.CREATE_NEW_PROCESS_GROUP | api.CREATE_NO_WINDOW;
+        const base = api.DETACHED_PROCESS | api.CREATE_NO_WINDOW;
         // leave the client's job when it allows that, so closing the client's terminal does not end the daemon
         if (api.CreateProcessW(null, cmdline.ptr, null, null, 0, base | api.CREATE_BREAKAWAY_FROM_JOB, null, null, &si, &pi) == 0) {
             const first = api.GetLastError();
