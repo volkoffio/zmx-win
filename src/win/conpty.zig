@@ -18,6 +18,60 @@ const Pty = struct {
     closed: std.atomic.Value(bool) = .init(false),
 };
 
+/// The pseudo console entry points: Microsoft's conpty.dll beside the exe when it has all three, else kernel32's.
+const Entry = struct {
+    create: api.CreatePseudoConsoleFn,
+    resize: api.ResizePseudoConsoleFn,
+    close: api.ClosePseudoConsoleFn,
+};
+
+const inbox: Entry = .{
+    .create = &api.CreatePseudoConsole,
+    .resize = &api.ResizePseudoConsole,
+    .close = &api.ClosePseudoConsole,
+};
+
+// set once; two racing resolvers load the same DLL and store equal values
+var resolved: std.atomic.Value(?*const Entry) = .init(null);
+var bundled: Entry = undefined;
+
+fn entry() *const Entry {
+    if (resolved.load(.acquire)) |e| return e;
+    const e = if (loadBundled()) |b| blk: {
+        bundled = b;
+        std.log.info("pseudo console: bundled conpty.dll", .{});
+        break :blk &bundled;
+    } else blk: {
+        std.log.info("pseudo console: kernel32", .{});
+        break :blk &inbox;
+    };
+    resolved.store(e, .release);
+    return e;
+}
+
+fn loadBundled() ?Entry {
+    var buf: [32768]u16 = undefined;
+    const n = api.GetModuleFileNameW(null, &buf, buf.len);
+    if (n == 0 or n >= buf.len) return null;
+    var dir = n;
+    while (dir > 0 and buf[dir - 1] != '\\' and buf[dir - 1] != '/') dir -= 1;
+    // conpty.dll starts OpenConsole.exe from its own folder; without it every create would fail instead of falling back
+    const host = std.unicode.utf8ToUtf16LeStringLiteral("OpenConsole.exe");
+    if (dir + host.len >= buf.len) return null;
+    @memcpy(buf[dir..][0..host.len], host);
+    buf[dir + host.len] = 0;
+    if (api.GetFileAttributesW(@ptrCast(&buf)) == 0xFFFFFFFF) return null;
+    const name = std.unicode.utf8ToUtf16LeStringLiteral("conpty.dll");
+    if (dir + name.len >= buf.len) return null;
+    @memcpy(buf[dir..][0..name.len], name);
+    buf[dir + name.len] = 0;
+    const dll = api.LoadLibraryExW(@ptrCast(&buf), null, api.LOAD_WITH_ALTERED_SEARCH_PATH) orelse return null;
+    const p_create = api.GetProcAddress(dll, "CreatePseudoConsole") orelse return null;
+    const p_resize = api.GetProcAddress(dll, "ResizePseudoConsole") orelse return null;
+    const p_close = api.GetProcAddress(dll, "ClosePseudoConsole") orelse return null;
+    return .{ .create = @ptrCast(@alignCast(p_create)), .resize = @ptrCast(@alignCast(p_resize)), .close = @ptrCast(@alignCast(p_close)) };
+}
+
 /// A daemon runs one session, so it has at most one pseudo console.
 var session: ?*Pty = null;
 
@@ -37,7 +91,7 @@ pub fn spawn(argv: []const []const u8, rows: u16, cols: u16, hold: bool) !Spawne
     if (api.CreatePipe(&out_r, &out_w, null, 0) == 0) return error.PipeFailed;
 
     var hpc: api.HPCON = undefined;
-    if (api.CreatePseudoConsole(.{ .X = @intCast(cols), .Y = @intCast(rows) }, in_r, out_w, 0, &hpc) != 0)
+    if (entry().create(.{ .X = @intCast(cols), .Y = @intCast(rows) }, in_r, out_w, 0, &hpc) != 0)
         return error.PseudoConsoleFailed;
     // the pseudo console holds its own references; ours would keep the output pipe open past its close
     _ = api.CloseHandle(in_r);
@@ -70,7 +124,7 @@ pub fn spawn(argv: []const []const u8, rows: u16, cols: u16, hold: bool) !Spawne
     const flags = api.EXTENDED_STARTUPINFO_PRESENT | api.CREATE_SUSPENDED;
     if (api.CreateProcessW(null, cmdline.ptr, null, null, 0, flags, null, null, &si.StartupInfo, &pi) == 0) {
         std.log.err("CreateProcessW failed err={d} argv0={s}", .{ api.GetLastError(), argv[0] });
-        api.ClosePseudoConsole(hpc);
+        entry().close(hpc);
         return error.SpawnFailed;
     }
     // a shell left suspended by a failure below would never run or exit, and one already resumed has no session
@@ -244,7 +298,7 @@ fn watchExit(pty: *Pty) void {
 
 fn closeConsole(pty: *Pty) void {
     if (pty.closed.swap(true, .acq_rel)) return;
-    api.ClosePseudoConsole(pty.hpc);
+    entry().close(pty.hpc);
 }
 
 fn sendAll(s: api.SOCKET, bytes: []const u8) bool {
@@ -297,7 +351,7 @@ pub fn resize(fd: posix.fd_t, rows: u16, cols: u16) bool {
     pty.rows = rows;
     pty.cols = cols;
     if (pty.closed.load(.acquire)) return true;
-    return api.ResizePseudoConsole(pty.hpc, .{ .X = @intCast(cols), .Y = @intCast(rows) }) == 0;
+    return entry().resize(pty.hpc, .{ .X = @intCast(cols), .Y = @intCast(rows) }) == 0;
 }
 
 pub fn size(fd: posix.fd_t) ?[2]u16 {
