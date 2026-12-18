@@ -73,6 +73,9 @@ Windows has no fork, pty or Unix signals, so the port replaces them:
 - The default shell is PowerShell. `zmx run` and `zmx write` work in PowerShell and cmd sessions, with each
   shell's own syntax for the exit marker.
 - A Windows cwd travels as an OSC 7 URI in the form Windows terminals use; only drive-letter paths are converted.
+- If `conpty.dll` and `OpenConsole.exe` from Microsoft's ConPTY package (NuGet `Microsoft.Windows.Console.ConPTY`)
+  sit beside `zmx.exe`, sessions use them instead of the system's pseudo console; Windows 10's inbox ConPTY
+  reorders output.
 - Daemons log to `%LOCALAPPDATA%\zmx\logs`, whatever `ZMX_DIR` is.
 - `src/win` holds the Windows code: the Win32 API, the pseudo console, and the POSIX and stdio shims the rest of
   zmx is written against.
