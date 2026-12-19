@@ -206,11 +206,13 @@ pub extern "kernel32" fn SetInformationJobObject(job: HANDLE, class: i32, info: 
 pub extern "kernel32" fn AssignProcessToJobObject(job: HANDLE, proc: HANDLE) callconv(.winapi) BOOL;
 pub extern "kernel32" fn TerminateJobObject(job: HANDLE, code: u32) callconv(.winapi) BOOL;
 pub extern "kernel32" fn SetEnvironmentVariableW(name: [*:0]const u16, value: ?[*:0]const u16) callconv(.winapi) BOOL;
+pub extern "kernel32" fn SetLastError(code: DWORD) callconv(.winapi) void;
+pub const ERROR_ENVVAR_NOT_FOUND: DWORD = 203;
 pub extern "kernel32" fn GetEnvironmentVariableW(name: [*:0]const u16, buf: ?[*]u16, n: DWORD) callconv(.winapi) DWORD;
 pub extern "kernel32" fn Sleep(ms: DWORD) callconv(.winapi) void;
 pub extern "kernel32" fn GetTickCount64() callconv(.winapi) u64;
 pub extern "kernel32" fn ExitProcess(code: u32) callconv(.winapi) noreturn;
-pub extern "kernel32" fn GetComputerNameExA(kind: i32, buf: [*]u8, n: *DWORD) callconv(.winapi) BOOL;
+pub extern "kernel32" fn GetComputerNameExW(kind: i32, buf: [*]u16, n: *DWORD) callconv(.winapi) BOOL;
 
 pub const WSADATA = extern struct { data: [408]u8 };
 pub const WSAPOLLFD = extern struct { fd: SOCKET, events: i16, revents: i16 };

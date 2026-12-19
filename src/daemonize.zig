@@ -9,6 +9,21 @@ const cross = @import("cross");
 const builtin = @import("builtin");
 const is_windows = builtin.os.tag == .windows;
 
+// The CRT's getenv and putenv speak ANSI on Windows; these go through the wide API.
+fn getenv(name: [:0]const u8) ?[*:0]const u8 {
+    if (is_windows) return (lib_posix.getenv(name) orelse return null).ptr;
+    return cross.getenv(name.ptr);
+}
+
+fn putenv(kv: [:0]const u8) void {
+    if (is_windows) {
+        const eq = std.mem.indexOfScalar(u8, kv, '=') orelse return;
+        _ = lib_posix.setenv(kv[0..eq], kv[eq + 1 ..]);
+    } else {
+        _ = cross.putenv(@constCast(kv.ptr));
+    }
+}
+
 const Cmd = struct {
     file: [*:0]const u8,
     argv_ptr: [*:null]const ?[*:0]const u8,
@@ -80,14 +95,14 @@ fn exec(sesh_name: []const u8, cmd: Cmd) !noreturn {
         .{sesh_name},
         0,
     );
-    _ = cross.putenv(session_env.ptr);
+    putenv(session_env);
 
-    if (cross.getenv("TERM")) |term_env| {
+    if (getenv("TERM")) |term_env| {
         if (std.mem.eql(u8, std.mem.span(term_env), "dumb")) {
-            _ = cross.putenv(@constCast("TERM=xterm-256color"));
+            putenv("TERM=xterm-256color");
         }
     } else {
-        _ = cross.putenv(@constCast("TERM=xterm-256color"));
+        putenv("TERM=xterm-256color");
     }
 
     // the shell inherits the first attach client's environment, and a nested `zmx attach` run from
@@ -329,7 +344,7 @@ fn readUntil(fd: c_int, want: []const u8, buf: []u8, wait_ms: i32) ![]const u8 {
 
 test "a held child runs its command only once released, without the hold variable" {
     if (is_windows) return error.SkipZigTest; // forkpty and /bin/sh; agterm.Tests.ps1 covers the Windows gate
-    _ = cross.putenv(@constCast("ZMX_HOLD_UNTIL_ATTACH=5"));
+    putenv("ZMX_HOLD_UNTIL_ATTACH=5");
     defer _ = cross.unsetenv("ZMX_HOLD_UNTIL_ATTACH");
     const cmd = try createCmdZ("/bin/sh", false, &.{ "/bin/sh", "-c", "printf 'ran:%s' \"${ZMX_HOLD_UNTIL_ATTACH-unset}\"" });
     const info = try spawnPty("hold-test", cmd, .{ .rows = 24, .cols = 80 }, true);
@@ -417,7 +432,7 @@ pub const win = struct {
             try std.fmt.bufPrint(&cols_buf, "{d}", .{size.cols}),
             if (task_mode) "task" else "session",
             // hold is only requested by a detached create, which validated ZMX_HOLD_UNTIL_ATTACH already
-            if (hold) std.mem.span(cross.getenv("ZMX_HOLD_UNTIL_ATTACH") orelse return error.NoHoldSeconds) else "0",
+            if (hold) std.mem.span(getenv("ZMX_HOLD_UNTIL_ATTACH") orelse return error.NoHoldSeconds) else "0",
             "--",
         });
         var i: usize = 0;
@@ -471,11 +486,11 @@ pub const win = struct {
     pub fn spawnConsole(sesh_name: []const u8, cmd: Cmd, size: ipc.Resize, hold: bool) !PtyInfo {
         const gpa = std.heap.c_allocator;
         const session_env = try std.fmt.allocPrintSentinel(gpa, "ZMX_SESSION={s}", .{sesh_name}, 0);
-        _ = cross.putenv(session_env.ptr);
-        if (cross.getenv("TERM")) |term_env| {
-            if (std.mem.eql(u8, std.mem.span(term_env), "dumb")) _ = cross.putenv(@constCast("TERM=xterm-256color"));
+        putenv(session_env);
+        if (getenv("TERM")) |term_env| {
+            if (std.mem.eql(u8, std.mem.span(term_env), "dumb")) putenv("TERM=xterm-256color");
         } else {
-            _ = cross.putenv(@constCast("TERM=xterm-256color"));
+            putenv("TERM=xterm-256color");
         }
         _ = cross.unsetenv("ZMX_MANAGED");
         _ = cross.unsetenv("ZMX_MANAGED_CLAIM");

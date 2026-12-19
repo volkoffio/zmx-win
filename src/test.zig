@@ -12,5 +12,6 @@ comptime {
     _ = @import("lib.zig");
     _ = @import("client.zig");
     _ = @import("role.zig");
+    _ = @import("win/envcache.zig");
     if (@import("builtin").os.tag == .windows) _ = @import("win/conpty.zig");
 }

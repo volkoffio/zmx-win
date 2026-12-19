@@ -28,12 +28,14 @@ pub const HOST_NAME_MAX = if (builtin.os.tag == .windows) 256 else std.posix.HOS
 /// This machine's host name, as OSC 7 and `zmx list` compare it.
 pub fn gethostname(buf: *[HOST_NAME_MAX]u8) ![]u8 {
     if (builtin.os.tag != .windows) return std.posix.gethostname(buf);
-    var n: u32 = buf.len;
+    var wide: [HOST_NAME_MAX]u16 = undefined;
+    var n: u32 = wide.len;
     // ComputerNameDnsHostname
-    if (GetComputerNameExA(1, buf, &n) == 0) return error.Unexpected;
-    return buf[0..n];
+    if (GetComputerNameExW(1, &wide, &n) == 0) return error.Unexpected;
+    const len = std.unicode.wtf16LeToWtf8(buf, wide[0..@min(n, buf.len / 3)]);
+    return buf[0..len];
 }
-extern "kernel32" fn GetComputerNameExA(kind: i32, buf: [*]u8, n: *u32) callconv(.winapi) i32;
+extern "kernel32" fn GetComputerNameExW(kind: i32, buf: [*]u16, n: *u32) callconv(.winapi) i32;
 
 pub fn getpid() i32 {
     return if (builtin.os.tag == .windows) posix.getpid() else std.c.getpid();

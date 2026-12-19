@@ -37,6 +37,7 @@ pub fn clientLoop(connection: ipc.Connection, env_str: []const u8, session_path:
 /// still in place is a detach or a crash, after which the client returns as upstream does.
 fn sessionGone(session_path: []const u8) bool {
     const path = lib_posix.toPosixPath(session_path) catch return false;
+    if (builtin.os.tag == .windows) return !lib_posix.exists(&path);
     return std.c.access(&path, 0) != 0;
 }
 

@@ -1,4 +1,5 @@
 const std = @import("std");
+const builtin = @import("builtin");
 const lib_posix = @import("sys.zig").posix;
 
 /// Marks that the session's shell exited by writing `exited` to `ZMX_EXIT_FILE`,
@@ -16,5 +17,6 @@ pub fn write() void {
     };
     _ = lib_posix.write(fd, "exited\n") catch {};
     lib_posix.close(fd);
-    if (std.c.rename(tmp.ptr, path.ptr) != 0) std.log.warn("cannot publish exit record path={s}", .{path});
+    const published = if (builtin.os.tag == .windows) lib_posix.rename(tmp.ptr, path.ptr) else std.c.rename(tmp.ptr, path.ptr) == 0;
+    if (!published) std.log.warn("cannot publish exit record path={s}", .{path});
 }
