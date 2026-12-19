@@ -92,14 +92,13 @@ fn cfmakeraw(t: *cross.struct_termios) callconv(.c) void {
     t.zmx_raw = 1;
 }
 
+// Callers pass WTF-8; the CRT's _putenv_s would take the bytes as ANSI.
 fn setenv(name: [*:0]const u8, value: [*:0]const u8, overwrite: c_int) callconv(.c) c_int {
-    if (overwrite == 0 and std.c.getenv(name) != null) return 0;
-    return _putenv_s(name, value);
+    const n = std.mem.span(name);
+    if (overwrite == 0 and posix.getenv(n) != null) return 0;
+    return if (posix.setenv(n, std.mem.span(value))) 0 else -1;
 }
 
 fn unsetenv(name: [*:0]const u8) callconv(.c) c_int {
-    // an empty value removes the variable
-    return _putenv_s(name, "");
+    return if (posix.setenv(std.mem.span(name), null)) 0 else -1;
 }
-
-extern "c" fn _putenv_s(name: [*:0]const u8, value: [*:0]const u8) c_int;

@@ -4,6 +4,7 @@
 const std = @import("std");
 const api = @import("api.zig");
 const stdio = @import("stdio.zig");
+const envcache = @import("envcache.zig");
 const mem = std.mem;
 
 pub const fd_t = i32;
@@ -186,14 +187,55 @@ pub fn sigaction(sig: SIG, noalias act: ?*const Sigaction, noalias oact: ?*Sigac
     stdio.setSignalHandler(sig, a.handler.sigaction);
 }
 
+var env_cache: envcache.Cache = .{};
+var env_lock: api.SRWLOCK = .{};
+
+/// The value as WTF-8, read through the wide API: the CRT's getenv returns ANSI bytes in any locale.
+/// The slice lives for the process.
 pub fn getenv(key: []const u8) ?[:0]const u8 {
     if (mem.indexOfScalar(u8, key, '=') != null) return null;
-    var buf: [256]u8 = undefined;
-    if (key.len >= buf.len) return null;
-    @memcpy(buf[0..key.len], key);
-    buf[key.len] = 0;
-    const v = std.c.getenv(buf[0..key.len :0]) orelse return null;
-    return mem.sliceTo(v, 0);
+    var kb: [256]u16 = undefined;
+    const k = api.wide(&kb, key) catch return null;
+    var stack: [1024]u16 = undefined;
+    api.SetLastError(0);
+    var n = api.GetEnvironmentVariableW(k, &stack, stack.len);
+    var heap: ?[]u16 = null;
+    defer if (heap) |h| std.heap.c_allocator.free(h);
+    var wide_val: ?[]const u16 = null;
+    if (n == 0) {
+        if (api.GetLastError() != api.ERROR_ENVVAR_NOT_FOUND) wide_val = stack[0..0];
+    } else if (n < stack.len) {
+        wide_val = stack[0..n];
+    } else {
+        // the variable can change between the two calls, so loop until it fits
+        while (true) {
+            if (heap) |old| std.heap.c_allocator.free(old);
+            heap = null;
+            const h = std.heap.c_allocator.alloc(u16, n) catch return null;
+            heap = h;
+            const got = api.GetEnvironmentVariableW(k, h.ptr, @intCast(h.len));
+            if (got == 0) return null;
+            if (got < h.len) {
+                wide_val = h[0..got];
+                break;
+            }
+            n = got;
+        }
+    }
+    api.AcquireSRWLockExclusive(&env_lock);
+    defer api.ReleaseSRWLockExclusive(&env_lock);
+    return env_cache.intern(std.heap.c_allocator, key, wide_val) catch null;
+}
+
+/// Sets, or with a null `value` removes, an environment variable for this process and its children.
+pub fn setenv(name: []const u8, value: ?[]const u8) bool {
+    if (name.len == 0 or mem.indexOfScalar(u8, name, '=') != null) return false;
+    var nb: [256]u16 = undefined;
+    const n = api.wide(&nb, name) catch return false;
+    const gpa = std.heap.c_allocator;
+    const v = if (value) |s| std.unicode.wtf8ToWtf16LeAllocZ(gpa, s) catch return false else null;
+    defer if (v) |w| gpa.free(w);
+    return api.SetEnvironmentVariableW(n, if (v) |w| w.ptr else null) != 0;
 }
 
 const SocketError = error{
