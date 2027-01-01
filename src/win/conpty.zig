@@ -72,6 +72,34 @@ fn loadBundled() ?Entry {
     return .{ .create = @ptrCast(@alignCast(p_create)), .resize = @ptrCast(@alignCast(p_resize)), .close = @ptrCast(@alignCast(p_close)) };
 }
 
+/// Whether this build runs translated on an ARM64 computer.
+fn emulated() bool {
+    if (@import("builtin").cpu.arch == .aarch64) return false;
+    var machine: api.WORD = 0;
+    var native: api.WORD = 0;
+    return api.IsWow64Process2(api.GetCurrentProcess(), &machine, &native) != 0 and native == api.IMAGE_FILE_MACHINE_ARM64;
+}
+
+/// Starts `cmdline` suspended under `hpc`; false when Windows would not, or cannot be asked for an ARM64 process.
+fn create(gpa: std.mem.Allocator, hpc: api.HPCON, cmdline: [:0]u16, si: *api.STARTUPINFOEXW, pi: *api.PROCESS_INFORMATION, arm64: bool) !bool {
+    const count: api.DWORD = if (arm64) 2 else 1;
+    var bytes: usize = 0;
+    _ = api.InitializeProcThreadAttributeList(null, count, 0, &bytes);
+    const buf = try gpa.alignedAlloc(u8, .of(usize), bytes);
+    defer gpa.free(buf);
+    const attrs: *anyopaque = buf.ptr;
+    if (api.InitializeProcThreadAttributeList(attrs, count, 0, &bytes) == 0) return error.AttributeListFailed;
+    defer api.DeleteProcThreadAttributeList(attrs);
+    if (api.UpdateProcThreadAttribute(attrs, 0, api.PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, hpc, @sizeOf(api.HPCON), null, null) == 0)
+        return error.AttributeListFailed;
+    const machine: api.WORD = api.IMAGE_FILE_MACHINE_ARM64;
+    if (arm64 and api.UpdateProcThreadAttribute(attrs, 0, api.PROC_THREAD_ATTRIBUTE_MACHINE_TYPE, &machine, @sizeOf(api.WORD), null, null) == 0)
+        return false;
+    si.lpAttributeList = attrs;
+    defer si.lpAttributeList = null;
+    return api.CreateProcessW(null, cmdline.ptr, null, null, 0, api.EXTENDED_STARTUPINFO_PRESENT | api.CREATE_SUSPENDED, null, null, &si.StartupInfo, pi) != 0;
+}
+
 /// A daemon runs one session, so it has at most one pseudo console.
 var session: ?*Pty = null;
 
@@ -97,19 +125,9 @@ pub fn spawn(argv: []const []const u8, rows: u16, cols: u16, hold: bool) !Spawne
     _ = api.CloseHandle(in_r);
     _ = api.CloseHandle(out_w);
 
-    var attr_size: usize = 0;
-    _ = api.InitializeProcThreadAttributeList(null, 1, 0, &attr_size);
-    const attr_buf = try gpa.alignedAlloc(u8, .of(usize), attr_size);
-    defer gpa.free(attr_buf);
-    const attrs: *anyopaque = attr_buf.ptr;
-    if (api.InitializeProcThreadAttributeList(attrs, 1, 0, &attr_size) == 0) return error.AttributeListFailed;
-    defer api.DeleteProcThreadAttributeList(attrs);
-    if (api.UpdateProcThreadAttribute(attrs, 0, api.PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, hpc, @sizeOf(api.HPCON), null, null) == 0)
-        return error.AttributeListFailed;
-
     var si: api.STARTUPINFOEXW = .{
         .StartupInfo = .{ .cb = @sizeOf(api.STARTUPINFOEXW) },
-        .lpAttributeList = attrs,
+        .lpAttributeList = null,
     };
     // explicitly invalid stdio, so the shell never inherits handles the daemon was started with in place of
     // the pseudo console's
@@ -121,8 +139,9 @@ pub fn spawn(argv: []const []const u8, rows: u16, cols: u16, hold: bool) !Spawne
 
     const cmdline = try commandLine(gpa, argv);
     defer gpa.free(cmdline);
-    const flags = api.EXTENDED_STARTUPINFO_PRESENT | api.CREATE_SUSPENDED;
-    if (api.CreateProcessW(null, cmdline.ptr, null, null, 0, flags, null, null, &si.StartupInfo, &pi) == 0) {
+    // an x64 build on an ARM64 computer: Windows would start a shell that has both machines' code as x64, and every
+    // installer run from it would take the computer for one. A program that is x64 only then starts as it is.
+    if (!(emulated() and try create(gpa, hpc, cmdline, &si, &pi, true)) and !try create(gpa, hpc, cmdline, &si, &pi, false)) {
         std.log.err("CreateProcessW failed err={d} argv0={s}", .{ api.GetLastError(), argv[0] });
         entry().close(hpc);
         return error.SpawnFailed;

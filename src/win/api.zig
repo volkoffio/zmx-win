@@ -78,6 +78,9 @@ pub const CREATE_NO_WINDOW: DWORD = 0x08000000;
 pub const CREATE_BREAKAWAY_FROM_JOB: DWORD = 0x01000000;
 pub const CREATE_SUSPENDED: DWORD = 0x00000004;
 pub const PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE: usize = 0x00020016;
+/// Windows 11 and later.
+pub const PROC_THREAD_ATTRIBUTE_MACHINE_TYPE: usize = 0x00020019;
+pub const IMAGE_FILE_MACHINE_ARM64: WORD = 0xAA64;
 pub const PROCESS_TERMINATE: DWORD = 0x0001;
 pub const PROCESS_QUERY_LIMITED_INFORMATION: DWORD = 0x1000;
 pub const SYNCHRONIZE: DWORD = 0x00100000;
@@ -181,6 +184,8 @@ pub extern "kernel32" fn GetProcAddress(module: HANDLE, name: [*:0]const u8) cal
 pub extern "kernel32" fn InitializeProcThreadAttributeList(list: ?*anyopaque, count: DWORD, flags: DWORD, size: *usize) callconv(.winapi) BOOL;
 pub extern "kernel32" fn UpdateProcThreadAttribute(list: *anyopaque, flags: DWORD, attr: usize, value: ?*const anyopaque, size: usize, prev: ?*anyopaque, ret: ?*usize) callconv(.winapi) BOOL;
 pub extern "kernel32" fn DeleteProcThreadAttributeList(list: *anyopaque) callconv(.winapi) void;
+pub extern "kernel32" fn IsWow64Process2(process: HANDLE, machine: *WORD, native: *WORD) callconv(.winapi) BOOL;
+pub extern "kernel32" fn GetCurrentProcess() callconv(.winapi) HANDLE;
 pub extern "kernel32" fn CreateProcessW(
     app: ?[*:0]const u16,
     cmd: ?[*:0]u16,
